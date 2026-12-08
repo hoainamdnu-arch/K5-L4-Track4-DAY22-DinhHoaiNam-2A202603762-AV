@@ -78,8 +78,33 @@ def project_points(cam, xyz, clip: bool = True):
     Returns:
         ``(uv (n, 2) float with NaN where invalid, Z (n,) depth for every point, valid bool (n,))``.
     """
-    # TODO 7: write your code here (see README).
-    raise NotImplementedError("TODO 7")
+    p = np.asarray(xyz, float).reshape(-1, 3)
+    transform = cam["cam_from_vehicle"]
+    camera_points = p @ transform[:3, :3].T + transform[:3, 3]
+    depth = camera_points[:, 2].copy()
+    valid = np.isfinite(camera_points).all(axis=1) & (depth >= cam["near"])
+    uv = np.full((len(p), 2), np.nan)
+    indices = np.flatnonzero(valid)
+    a = camera_points[indices, 0] / depth[indices]
+    b = camera_points[indices, 1] / depth[indices]
+    r2 = a * a + b * b
+    inside_radius = r2 <= cam["r_max"] ** 2
+    valid[indices[~inside_radius]] = False
+    indices = indices[inside_radius]
+    a, b, r2 = a[inside_radius], b[inside_radius], r2[inside_radius]
+    k1, k2, p1, p2, k3 = cam["dist"]
+    radial = 1 + r2 * (k1 + r2 * (k2 + r2 * k3))
+    xd = a * radial + 2 * p1 * a * b + p2 * (r2 + 2 * a * a)
+    yd = b * radial + p1 * (r2 + 2 * b * b) + 2 * p2 * a * b
+    K = cam["K"]
+    uv[indices, 0] = K[0, 0] * xd + K[0, 1] * yd + K[0, 2]
+    uv[indices, 1] = K[1, 1] * yd + K[1, 2]
+    valid &= np.isfinite(uv).all(axis=1)
+    if clip:
+        valid &= ((uv[:, 0] >= 0) & (uv[:, 0] < cam["width"])
+                  & (uv[:, 1] >= 0) & (uv[:, 1] < cam["height"]))
+    uv[~valid] = np.nan
+    return uv, depth, valid
 
 
 def project_point(cam, p, clip: bool = True):
